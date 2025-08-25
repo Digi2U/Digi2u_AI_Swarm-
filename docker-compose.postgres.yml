@@ -1,0 +1,37 @@
+version: "3.8"
+services:
+  postgres:
+    image: postgres:15
+    container_name: pg_digi2u
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - TZ=${TZ}
+    volumes:
+      - /volume1/docker/postgres/data:/var/lib/postgresql/data
+      - /volume1/docker/postgres/init:/docker-entrypoint-initdb.d
+    networks:
+      - core_net
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: pgadmin
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD}
+      - TZ=${TZ}
+    volumes:
+      - /volume1/docker/pgadmin:/var/lib/pgadmin
+    ports:
+      - "8081:80"  # map to reverse proxy (e.g., pgadmin.nas.example.org)
+    networks:
+      - core_net
+
+networks:
+  core_net:
+    name: core_net

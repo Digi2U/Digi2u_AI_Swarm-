@@ -1,0 +1,383 @@
+{
+  "name": "Digi2U Grant Radar Daily Collection",
+  "workflows": [
+    {
+      "name": "Daily Grant Data Collection",
+      "description": "Collects grant opportunities from Grants.gov, SAM.gov, and USAspending.gov daily",
+      "workflow": {
+        "nodes": [
+          {
+            "id": "schedule-daily",
+            "type": "Cron",
+            "name": "Daily at 6 AM",
+            "parameters": {
+              "cronExpression": "0 6 * * *",
+              "timezone": "America/New_York"
+            }
+          },
+          {
+            "id": "grants-gov-fetch",
+            "type": "HTTP Request",
+            "name": "Fetch Grants.gov Data",
+            "parameters": {
+              "url": "https://api.grants.gov/opportunities",
+              "method": "GET",
+              "headers": {
+                "Authorization": "Bearer {{$env.GRANTS_GOV_API_KEY}}"
+              },
+              "qs": {
+                "format": "json",
+                "rows": "100",
+                "sort": "postedDate:desc"
+              }
+            }
+          },
+          {
+            "id": "sam-gov-fetch",
+            "type": "HTTP Request",
+            "name": "Fetch SAM.gov Data",
+            "parameters": {
+              "url": "https://api.sam.gov/opportunities/v2/search",
+              "method": "GET",
+              "headers": {
+                "X-Api-Key": "{{$env.SAM_GOV_API_KEY}}"
+              },
+              "qs": {
+                "limit": "100",
+                "postedFrom": "{{DateTime.now().minus({days: 7}).toISODate()}}"
+              }
+            }
+          },
+          {
+            "id": "transform-grants-data",
+            "type": "Function",
+            "name": "Transform and Score Grants",
+            "parameters": {
+              "functionCode": `
+// Transform grant data and calculate fit scores
+const grants = items.flatMap(item => {
+  const source = item.json.source || 'Unknown';
+  const opportunities = item.json.opportunities || item.json.results || [item.json];
+  
+  return opportunities.map(opp => ({
+    opportunity_title: opp.title || opp.opportunityTitle,
+    source: source,
+    opportunity_number: opp.number || opp.opportunityNumber,
+    agency: opp.agency || opp.agencyName,
+    deadline: opp.deadline || opp.closeDate,
+    funding_amount: parseFloat(opp.fundingAmount || opp.estimatedTotalProgramFunding || 0),
+    description: opp.description || opp.synopsis,
+    url: opp.url || opp.link,
+    fit_score: calculateFitScore(opp),
+    status: 'discovered',
+    tags: extractTags(opp)
+  }));
+});
+
+function calculateFitScore(opportunity) {
+  let score = 50; // Base score
+  
+  // AI/Technology keywords
+  const techKeywords = ['AI', 'artificial intelligence', 'technology', 'digital', 'innovation', 'automation'];
+  const description = (opportunity.description || '').toLowerCase();
+  
+  techKeywords.forEach(keyword => {
+    if (description.includes(keyword.toLowerCase())) {
+      score += 15;
+    }
+  });
+  
+  // Grant size preference (smaller grants are easier to win)
+  const amount = opportunity.fundingAmount || 0;
+  if (amount > 0 && amount <= 100000) score += 20;
+  else if (amount <= 500000) score += 10;
+  
+  // Deadline (prefer longer deadlines)
+  const deadline = new Date(opportunity.deadline);
+  const daysUntilDeadline = (deadline - new Date()) / (1000 * 60 * 60 * 24);
+  if (daysUntilDeadline > 60) score += 15;
+  else if (daysUntilDeadline > 30) score += 10;
+  
+  return Math.min(100, Math.max(0, score));
+}
+
+function extractTags(opportunity) {
+  const text = ((opportunity.description || '') + ' ' + (opportunity.title || '')).toLowerCase();
+  const tagMap = {
+    'AI': ['ai', 'artificial intelligence', 'machine learning'],
+    'Education': ['education', 'training', 'learning', 'school'],
+    'Community': ['community', 'nonprofit', 'social'],
+    'Research': ['research', 'study', 'investigation'],
+    'Technology': ['technology', 'digital', 'innovation', 'tech']
+  };
+  
+  const tags = [];
+  Object.keys(tagMap).forEach(tag => {
+    if (tagMap[tag].some(keyword => text.includes(keyword))) {
+      tags.push(tag);
+    }
+  });
+  
+  return tags;
+}
+
+return grants;
+`
+            }
+          },
+          {
+            "id": "postgres-insert",
+            "type": "Postgres",
+            "name": "Insert into Opportunities",
+            "parameters": {
+              "host": "{{$env.POSTGRES_HOST}}",
+              "database": "{{$env.POSTGRES_DB}}",
+              "user": "{{$env.POSTGRES_USER}}",
+              "password": "{{$env.POSTGRES_PASSWORD}}",
+              "port": 5432,
+              "query": `
+INSERT INTO digi2u_swarm.opportunities 
+(opportunity_title, source, opportunity_number, agency, deadline, fit_score, status, funding_amount, description, url, tags)
+VALUES 
+($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (opportunity_number) 
+DO UPDATE SET 
+  opportunity_title = EXCLUDED.opportunity_title,
+  fit_score = EXCLUDED.fit_score,
+  updated_at = CURRENT_TIMESTAMP;
+`
+            }
+          },
+          {
+            "id": "notion-sync",
+            "type": "Notion",
+            "name": "Sync to Notion Grants DB",
+            "parameters": {
+              "databaseId": "{{$env.NOTION_GRANTS_DATABASE_ID}}",
+              "token": "{{$env.NOTION_API_TOKEN}}",
+              "operation": "create"
+            }
+          },
+          {
+            "id": "high-fit-filter",
+            "type": "IF",
+            "name": "High Fit Score Filter",
+            "parameters": {
+              "conditions": {
+                "number": [
+                  {
+                    "value1": "{{$json.fit_score}}",
+                    "operation": "larger",
+                    "value2": 75
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "email-notification",
+            "type": "Email Send",
+            "name": "Send High-Score Alert",
+            "parameters": {
+              "fromEmail": "{{$env.SMTP_FROM}}",
+              "toEmail": "admin@nas.example.org",
+              "subject": "🎯 High-Fit Grant Opportunity Detected",
+              "text": `
+New high-fit grant opportunity discovered:
+
+Title: {{$json.opportunity_title}}
+Source: {{$json.source}}
+Agency: {{$json.agency}}
+Deadline: {{$json.deadline}}
+Fit Score: {{$json.fit_score}}/100
+Funding Amount: ${{$json.funding_amount}}
+
+Description:
+{{$json.description}}
+
+URL: {{$json.url}}
+
+This opportunity has been automatically added to the grants tracking system.
+              `
+            }
+          },
+          {
+            "id": "telegram-alert",
+            "type": "Telegram",
+            "name": "Telegram Notification",
+            "parameters": {
+              "botToken": "{{$env.TELEGRAM_BOT_TOKEN}}",
+              "chatId": "{{$env.TELEGRAM_CHAT_ID}}",
+              "text": "🎯 High-fit grant found: {{$json.opportunity_title}} (Score: {{$json.fit_score}})"
+            }
+          }
+        ],
+        "connections": [
+          {
+            "from": "schedule-daily",
+            "to": ["grants-gov-fetch", "sam-gov-fetch"]
+          },
+          {
+            "from": ["grants-gov-fetch", "sam-gov-fetch"],
+            "to": "transform-grants-data"
+          },
+          {
+            "from": "transform-grants-data",
+            "to": ["postgres-insert", "notion-sync"]
+          },
+          {
+            "from": "postgres-insert",
+            "to": "high-fit-filter"
+          },
+          {
+            "from": "high-fit-filter",
+            "to": ["email-notification", "telegram-alert"],
+            "condition": "true"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Weekly Grant Report Generation",
+      "description": "Generates weekly summary reports of grant opportunities and application status",
+      "workflow": {
+        "nodes": [
+          {
+            "id": "weekly-schedule",
+            "type": "Cron",
+            "name": "Weekly Monday 8 AM",
+            "parameters": {
+              "cronExpression": "0 8 * * 1",
+              "timezone": "America/New_York"
+            }
+          },
+          {
+            "id": "query-weekly-stats",
+            "type": "Postgres",
+            "name": "Get Weekly Statistics",
+            "parameters": {
+              "host": "{{$env.POSTGRES_HOST}}",
+              "database": "{{$env.POSTGRES_DB}}",
+              "user": "{{$env.POSTGRES_USER}}",
+              "password": "{{$env.POSTGRES_PASSWORD}}",
+              "query": `
+WITH weekly_stats AS (
+  SELECT 
+    COUNT(*) as new_opportunities,
+    AVG(fit_score) as avg_fit_score,
+    COUNT(*) FILTER (WHERE fit_score >= 80) as high_fit_count,
+    SUM(funding_amount) as total_funding
+  FROM digi2u_swarm.opportunities 
+  WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'
+),
+application_stats AS (
+  SELECT 
+    status,
+    COUNT(*) as count
+  FROM digi2u_swarm.applications
+  GROUP BY status
+)
+SELECT 
+  w.*,
+  json_object_agg(a.status, a.count) as application_status
+FROM weekly_stats w
+CROSS JOIN application_stats a
+GROUP BY w.new_opportunities, w.avg_fit_score, w.high_fit_count, w.total_funding;
+`
+            }
+          },
+          {
+            "id": "generate-report",
+            "type": "Function",
+            "name": "Generate HTML Report",
+            "parameters": {
+              "functionCode": `
+const stats = items[0].json;
+
+const htmlReport = \`
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Digi2U Weekly Grant Report</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .header { background: #2c3e50; color: white; padding: 20px; border-radius: 5px; }
+    .stat-box { background: #ecf0f1; padding: 15px; margin: 10px 0; border-radius: 5px; }
+    .high-score { color: #27ae60; font-weight: bold; }
+    table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+    th, td { border: 1px solid #ddd; padding: 12px; text-align: left; }
+    th { background-color: #34495e; color: white; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>📊 Weekly Grant Report</h1>
+    <p>Week ending \${new Date().toLocaleDateString()}</p>
+  </div>
+  
+  <div class="stat-box">
+    <h2>📈 This Week's Highlights</h2>
+    <ul>
+      <li><strong>New Opportunities:</strong> \${stats.new_opportunities}</li>
+      <li><strong>Average Fit Score:</strong> \${Math.round(stats.avg_fit_score)}%</li>
+      <li><strong>High-Fit Opportunities:</strong> <span class="high-score">\${stats.high_fit_count}</span></li>
+      <li><strong>Total Available Funding:</strong> $\${(stats.total_funding || 0).toLocaleString()}</li>
+    </ul>
+  </div>
+  
+  <div class="stat-box">
+    <h2>📋 Application Status Summary</h2>
+    <table>
+      <tr><th>Status</th><th>Count</th></tr>
+      \${Object.entries(stats.application_status || {}).map(([status, count]) => 
+        \`<tr><td>\${status}</td><td>\${count}</td></tr>\`
+      ).join('')}
+    </table>
+  </div>
+  
+  <div class="stat-box">
+    <h2>🎯 Next Steps</h2>
+    <ul>
+      <li>Review high-fit opportunities for application development</li>
+      <li>Update application statuses in EspoCRM</li>
+      <li>Schedule grant writing sessions for urgent deadlines</li>
+    </ul>
+  </div>
+</body>
+</html>
+\`;
+
+return [{ json: { htmlReport, stats } }];
+`
+            }
+          },
+          {
+            "id": "email-report",
+            "type": "Email Send",
+            "name": "Send Weekly Report",
+            "parameters": {
+              "fromEmail": "{{$env.SMTP_FROM}}",
+              "toEmail": "admin@nas.example.org",
+              "subject": "📊 Digi2U Weekly Grant Report - {{DateTime.now().toFormat('MMM dd, yyyy')}}",
+              "html": "{{$json.htmlReport}}"
+            }
+          }
+        ],
+        "connections": [
+          {
+            "from": "weekly-schedule",
+            "to": "query-weekly-stats"
+          },
+          {
+            "from": "query-weekly-stats",
+            "to": "generate-report"
+          },
+          {
+            "from": "generate-report",
+            "to": "email-report"
+          }
+        ]
+      }
+    }
+  ]
+}

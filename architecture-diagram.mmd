@@ -1,0 +1,32 @@
+flowchart LR
+  subgraph LAN[VLAN: Staff / Admin]
+    PC1[Staff PCs] ---|Drive Client| Drive[(Synology Drive)]
+    PC2[Editors/Media] ---|SMB/NFS| Media[/Shared Folders/]
+  end
+
+  Internet((Internet)) --- RP[Synology Reverse Proxy]
+
+  RP -->|HTTPS| PGAdmin[pgAdmin]
+  RP -->|HTTPS| N8N[n8n]
+  RP -->|HTTPS| CRM[EspoCRM]
+  RP -->|HTTPS| Grafana[Grafana]
+
+  subgraph Docker Stack on NAS
+    PG[(PostgreSQL)]
+    MySQL[(MySQL)]
+    Influx[(InfluxDB)]
+    Telegraf[Telegraf]
+    Grafana
+    N8N
+    CRM
+    PGAdmin
+  end
+
+  N8N -->|Grants.gov / SAM / USAspending| APIs[(External APIs)]
+  N8N --> PG
+  CRM --> MySQL
+  Grafana --> Influx
+  Telegraf --> Influx
+  RP --- Docker
+  Drive -. links .-> CRM
+  PG -. KPIs/Apps .-> Grafana

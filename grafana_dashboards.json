@@ -1,0 +1,375 @@
+{
+  "dashboards": [
+    {
+      "id": "grants-funnel",
+      "title": "Grants Funnel Dashboard",
+      "description": "Overview of grant opportunities, applications, and success metrics",
+      "dashboard": {
+        "id": null,
+        "title": "Grants Funnel Dashboard",
+        "tags": ["grants", "funnel", "opportunities"],
+        "style": "dark",
+        "timezone": "browser",
+        "refresh": "5m",
+        "time": {
+          "from": "now-30d",
+          "to": "now"
+        },
+        "panels": [
+          {
+            "id": 1,
+            "title": "Opportunity Discovery Rate",
+            "type": "stat",
+            "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 },
+            "targets": [
+              {
+                "expr": "SELECT COUNT(*) FROM digi2u_swarm.opportunities WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "color": { "mode": "thresholds" },
+                "thresholds": {
+                  "steps": [
+                    { "color": "red", "value": 0 },
+                    { "color": "yellow", "value": 5 },
+                    { "color": "green", "value": 10 }
+                  ]
+                },
+                "unit": "short"
+              }
+            },
+            "options": {
+              "colorMode": "background",
+              "graphMode": "area",
+              "orientation": "horizontal"
+            }
+          },
+          {
+            "id": 2,
+            "title": "High-Fit Opportunities",
+            "type": "stat",
+            "gridPos": { "h": 8, "w": 6, "x": 6, "y": 0 },
+            "targets": [
+              {
+                "expr": "SELECT COUNT(*) FROM digi2u_swarm.opportunities WHERE fit_score >= 80",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "color": { "mode": "palette-classic" },
+                "unit": "short"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "title": "Applications in Progress",
+            "type": "stat",
+            "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+            "targets": [
+              {
+                "expr": "SELECT COUNT(*) FROM digi2u_swarm.applications WHERE status IN ('draft', 'drafting', 'review')",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Total Funding Pipeline",
+            "type": "stat",
+            "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+            "targets": [
+              {
+                "expr": "SELECT SUM(budget_amount) FROM digi2u_swarm.applications WHERE status NOT IN ('rejected', 'withdrawn')",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "currencyUSD"
+              }
+            }
+          },
+          {
+            "id": 5,
+            "title": "Opportunity Discovery Timeline",
+            "type": "timeseries",
+            "gridPos": { "h": 9, "w": 12, "x": 0, "y": 8 },
+            "targets": [
+              {
+                "expr": "SELECT DATE(created_at) as time, COUNT(*) as new_opportunities FROM digi2u_swarm.opportunities WHERE created_at >= CURRENT_DATE - INTERVAL '30 days' GROUP BY DATE(created_at) ORDER BY time",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "custom": {
+                  "drawStyle": "line",
+                  "lineInterpolation": "linear",
+                  "barAlignment": 0,
+                  "fillOpacity": 10,
+                  "pointSize": 5
+                }
+              }
+            }
+          },
+          {
+            "id": 6,
+            "title": "Application Status Distribution",
+            "type": "piechart",
+            "gridPos": { "h": 9, "w": 12, "x": 12, "y": 8 },
+            "targets": [
+              {
+                "expr": "SELECT status, COUNT(*) as count FROM digi2u_swarm.applications GROUP BY status",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "options": {
+              "reduceOptions": {
+                "values": false,
+                "calcs": ["lastNotNull"],
+                "fields": ""
+              },
+              "pieType": "pie",
+              "tooltip": { "mode": "single" },
+              "legend": { "displayMode": "visible", "placement": "right" }
+            }
+          },
+          {
+            "id": 7,
+            "title": "Fit Score Distribution",
+            "type": "histogram",
+            "gridPos": { "h": 8, "w": 12, "x": 0, "y": 17 },
+            "targets": [
+              {
+                "expr": "SELECT fit_score FROM digi2u_swarm.opportunities WHERE created_at >= CURRENT_DATE - INTERVAL '30 days'",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ]
+          },
+          {
+            "id": 8,
+            "title": "Upcoming Deadlines",
+            "type": "table",
+            "gridPos": { "h": 8, "w": 12, "x": 12, "y": 17 },
+            "targets": [
+              {
+                "expr": "SELECT opportunity_title as \"Title\", deadline as \"Deadline\", EXTRACT(DAY FROM deadline - CURRENT_DATE) as \"Days Left\", fit_score as \"Fit Score\" FROM digi2u_swarm.opportunities WHERE deadline BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days' ORDER BY deadline",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "custom": {
+                  "align": "left",
+                  "displayMode": "auto"
+                }
+              }
+            }
+          },
+          {
+            "id": 9,
+            "title": "Agent Activity Heatmap",
+            "type": "heatmap",
+            "gridPos": { "h": 8, "w": 24, "x": 0, "y": 25 },
+            "targets": [
+              {
+                "expr": "SELECT DATE(al.created_at) as time, a.agent_name as agent, COUNT(*) as activity_count FROM digi2u_swarm.activity_log al JOIN digi2u_swarm.agents a ON al.agent_id = a.id WHERE al.created_at >= CURRENT_DATE - INTERVAL '30 days' GROUP BY DATE(al.created_at), a.agent_name ORDER BY time, agent",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "nas-performance",
+      "title": "NAS Performance Dashboard",
+      "description": "System performance and health monitoring for Synology NAS",
+      "dashboard": {
+        "id": null,
+        "title": "NAS Performance Dashboard",
+        "tags": ["synology", "performance", "system"],
+        "style": "dark",
+        "timezone": "browser",
+        "refresh": "30s",
+        "time": {
+          "from": "now-1h",
+          "to": "now"
+        },
+        "panels": [
+          {
+            "id": 1,
+            "title": "CPU Usage",
+            "type": "timeseries",
+            "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+            "targets": [
+              {
+                "measurement": "cpu",
+                "field": "usage_active",
+                "groupBy": [{ "type": "time", "params": ["$__interval"] }],
+                "select": [
+                  [{ "type": "field", "params": ["usage_active"] }],
+                  [{ "type": "mean", "params": [] }]
+                ],
+                "refId": "A",
+                "datasource": "InfluxDB"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    { "color": "green", "value": 0 },
+                    { "color": "yellow", "value": 70 },
+                    { "color": "red", "value": 90 }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 2,
+            "title": "Memory Usage",
+            "type": "timeseries",
+            "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+            "targets": [
+              {
+                "measurement": "mem",
+                "field": "used_percent",
+                "refId": "A",
+                "datasource": "InfluxDB"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "max": 100
+              }
+            }
+          },
+          {
+            "id": 3,
+            "title": "Disk Usage",
+            "type": "stat",
+            "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+            "targets": [
+              {
+                "measurement": "disk",
+                "field": "used_percent",
+                "where": "path = '/'",
+                "refId": "A",
+                "datasource": "InfluxDB"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "thresholds": {
+                  "steps": [
+                    { "color": "green", "value": 0 },
+                    { "color": "yellow", "value": 80 },
+                    { "color": "red", "value": 95 }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 4,
+            "title": "Network Traffic",
+            "type": "timeseries",
+            "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+            "targets": [
+              {
+                "measurement": "net",
+                "field": "bytes_recv",
+                "alias": "Received",
+                "refId": "A",
+                "datasource": "InfluxDB"
+              },
+              {
+                "measurement": "net",
+                "field": "bytes_sent",
+                "alias": "Sent",
+                "refId": "B",
+                "datasource": "InfluxDB"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "bytes"
+              }
+            }
+          },
+          {
+            "id": 5,
+            "title": "Docker Container Status",
+            "type": "table",
+            "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+            "targets": [
+              {
+                "expr": "docker_container_running",
+                "refId": "A",
+                "datasource": "Prometheus"
+              }
+            ]
+          },
+          {
+            "id": 6,
+            "title": "System Load",
+            "type": "gauge",
+            "gridPos": { "h": 6, "w": 6, "x": 0, "y": 16 },
+            "targets": [
+              {
+                "measurement": "system",
+                "field": "load1",
+                "refId": "A",
+                "datasource": "InfluxDB"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "max": 4,
+                "thresholds": {
+                  "steps": [
+                    { "color": "green", "value": 0 },
+                    { "color": "yellow", "value": 2 },
+                    { "color": "red", "value": 3 }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 7,
+            "title": "Service Response Times",
+            "type": "timeseries",
+            "gridPos": { "h": 6, "w": 18, "x": 6, "y": 16 },
+            "targets": [
+              {
+                "expr": "SELECT response_time FROM service_health WHERE service IN ('pgadmin', 'n8n', 'espocrm', 'grafana')",
+                "refId": "A",
+                "datasource": "PostgreSQL"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

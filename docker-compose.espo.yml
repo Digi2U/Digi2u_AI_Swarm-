@@ -1,0 +1,43 @@
+version: "3.8"
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mysql_espocrm
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - TZ=${TZ}
+    command: --default-authentication-plugin=mysql_native_password --max_allowed_packet=256M
+    volumes:
+      - /volume1/docker/mysql:/var/lib/mysql
+    networks:
+      - core_net
+
+  espocrm:
+    image: espocrm/espocrm:latest
+    container_name: espocrm
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - mysql
+    environment:
+      - ESPOCRM_DATABASE_HOST=mysql
+      - ESPOCRM_DATABASE_NAME=${MYSQL_DATABASE}
+      - ESPOCRM_DATABASE_USER=${MYSQL_USER}
+      - ESPOCRM_DATABASE_PASSWORD=${MYSQL_PASSWORD}
+      - ESPOCRM_SITE_URL=https://crm.nas.example.org
+      - TZ=${TZ}
+    volumes:
+      - /volume1/docker/espocrm:/var/www/html
+    ports:
+      - "8082:80" # map to reverse proxy (e.g., crm.nas.example.org)
+    networks:
+      - core_net
+
+networks:
+  core_net:
+    external: true

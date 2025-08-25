@@ -1,0 +1,367 @@
+{
+  "name": "Daily Grant Collection - Digi2U AI Swarm",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "id": "cron-trigger",
+      "name": "Daily at 6 AM",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.grants.gov/v1/opportunities",
+        "options": {
+          "timeout": 30000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "status",
+              "value": "posted"
+            },
+            {
+              "name": "sort",
+              "value": "-lastUpdatedDate"
+            }
+          ]
+        }
+      },
+      "id": "grants-gov-api",
+      "name": "Fetch Grants.gov",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.sam.gov/opportunities/v2/search",
+        "options": {
+          "timeout": 30000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "postedFrom",
+              "value": "={{ $now.minus({days: 7}).toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "sam-gov-api",
+      "name": "Fetch SAM.gov",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "filters",
+              "value": "{\"award_type_codes\":[\"02\",\"03\",\"04\",\"05\"],\"time_period\":[{\"start_date\":\"{{ $now.minus({days: 30}).toISODate() }}\",\"end_date\":\"{{ $now.toISODate() }}\"}]}"
+            },
+            {
+              "name": "fields",
+              "value": "[\"Award ID\",\"Recipient Name\",\"Award Amount\",\"Start Date\",\"End Date\",\"Award Description\",\"Awarding Agency\"]"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "usaspending-api",
+      "name": "Fetch USAspending.gov",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI-powered fit scoring algorithm\nconst items = $input.all();\nconst processedOpportunities = [];\n\n// Keywords that indicate good fit for our organization\nconst highFitKeywords = [\n  'education', 'STEM', 'technology', 'digital equity', 'broadband',\n  'community development', 'nonprofit', 'innovation', 'AI', 'automation',\n  'workforce development', 'rural', 'underserved'\n];\n\nconst mediumFitKeywords = [\n  'research', 'capacity building', 'training', 'partnership',\n  'economic development', 'infrastructure', 'planning'\n];\n\nfor (const item of items) {\n  const data = item.json;\n  let opportunities = [];\n  \n  // Process different API response formats\n  if (data.opportunitiesFound) {\n    // Grants.gov format\n    opportunities = data.opportunities || [];\n    opportunities.forEach(opp => {\n      const processed = processOpportunity(opp, 'Grants.gov');\n      processedOpportunities.push(processed);\n    });\n  } else if (data.results) {\n    // SAM.gov format\n    opportunities = data.results || [];\n    opportunities.forEach(opp => {\n      const processed = processOpportunity({\n        id: opp.noticeId,\n        title: opp.title,\n        description: opp.description,\n        agency: opp.department,\n        postedDate: opp.postedDate,\n        responseDeadLine: opp.responseDeadLine,\n        awardCeiling: opp.awardCeiling\n      }, 'SAM.gov');\n      processedOpportunities.push(processed);\n    });\n  } else if (data.results && data.results.length > 0) {\n    // USAspending format\n    opportunities = data.results || [];\n    opportunities.forEach(opp => {\n      const processed = processOpportunity({\n        id: opp['Award ID'],\n        title: opp['Award Description'],\n        description: opp['Award Description'],\n        agency: opp['Awarding Agency'],\n        awardAmount: opp['Award Amount']\n      }, 'USAspending.gov');\n      processedOpportunities.push(processed);\n    });\n  }\n}\n\nfunction processOpportunity(opp, source) {\n  const title = opp.title || opp.opportunityTitle || '';\n  const description = opp.description || opp.synopsis || '';\n  const combined = `${title} ${description}`.toLowerCase();\n  \n  let fitScore = 20; // Base score\n  \n  // High fit keywords (+15 points each, max 60)\n  let highMatches = 0;\n  highFitKeywords.forEach(keyword => {\n    if (combined.includes(keyword.toLowerCase())) {\n      highMatches++;\n      fitScore += 15;\n    }\n  });\n  \n  // Medium fit keywords (+5 points each, max 20)\n  let mediumMatches = 0;\n  mediumFitKeywords.forEach(keyword => {\n    if (combined.includes(keyword.toLowerCase())) {\n      mediumMatches++;\n      fitScore += 5;\n    }\n  });\n  \n  // Funding amount bonus (larger grants get slight bonus)\n  const funding = parseFloat(opp.awardCeiling || opp.awardAmount || 0);\n  if (funding > 1000000) fitScore += 5;\n  else if (funding > 500000) fitScore += 3;\n  else if (funding > 100000) fitScore += 1;\n  \n  // Deadline proximity (closer deadlines get slight penalty)\n  const deadline = new Date(opp.responseDeadLine || opp.deadline);\n  const daysUntilDeadline = (deadline - new Date()) / (1000 * 60 * 60 * 24);\n  if (daysUntilDeadline < 14) fitScore -= 5;\n  else if (daysUntilDeadline < 30) fitScore -= 2;\n  \n  // Cap at 100\n  fitScore = Math.min(fitScore, 100);\n  \n  return {\n    opportunity_title: title,\n    source: source,\n    opportunity_number: opp.id || opp.opportunityNumber || null,\n    agency: opp.agency || opp.agencyName || null,\n    deadline: opp.responseDeadLine || opp.deadline || null,\n    fit_score: Math.round(fitScore),\n    funding_amount: funding || null,\n    description: description,\n    url: opp.uiLink || opp.link || null,\n    tags: extractTags(combined),\n    eligibility_summary: opp.eligibilityCriteria || null,\n    status: 'discovered'\n  };\n}\n\nfunction extractTags(text) {\n  const tags = [];\n  const allKeywords = [...highFitKeywords, ...mediumFitKeywords];\n  \n  allKeywords.forEach(keyword => {\n    if (text.includes(keyword.toLowerCase())) {\n      tags.push(keyword.toLowerCase());\n    }\n  });\n  \n  return tags;\n}\n\nreturn processedOpportunities.map(opp => ({ json: opp }));"
+      },
+      "id": "ai-fit-scorer",
+      "name": "AI Fit Scorer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO digi2u_swarm.opportunities (opportunity_title, source, opportunity_number, agency, deadline, fit_score, funding_amount, description, url, tags, eligibility_summary, status)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)\nON CONFLICT (opportunity_number) DO UPDATE SET\n  fit_score = EXCLUDED.fit_score,\n  updated_at = CURRENT_TIMESTAMP\nRETURNING id;",
+        "additionalFields": {
+          "mode": "independently"
+        }
+      },
+      "id": "insert-opportunities",
+      "name": "Insert to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [900, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-digi2u",
+          "name": "PostgreSQL Digi2U"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fit-score-filter",
+              "leftValue": "={{ $json.fit_score }}",
+              "rightValue": 70,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "high-fit-filter",
+      "name": "High Fit Filter (≥70)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO digi2u_swarm.activity_log (agent_id, activity_type, entity_type, entity_id, description, metadata)\nSELECT \n  a.id as agent_id,\n  'opportunity_discovered' as activity_type,\n  'opportunity' as entity_type,\n  $1::uuid as entity_id,\n  CONCAT('High-fit opportunity discovered: ', $2) as description,\n  jsonb_build_object('fit_score', $3, 'source', $4, 'funding_amount', $5) as metadata\nFROM digi2u_swarm.agents a \nWHERE a.agent_name = 'Grant_Radar'\nLIMIT 1;",
+        "additionalFields": {
+          "mode": "independently"
+        }
+      },
+      "id": "log-high-fit",
+      "name": "Log High Fit Discovery",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1340, 200],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-digi2u",
+          "name": "PostgreSQL Digi2U"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "channel": "grants-alerts",
+        "text": "🎯 **High-Fit Grant Discovered!**\\n\\n**Title:** {{ $json.opportunity_title }}\\n**Agency:** {{ $json.agency }}\\n**Fit Score:** {{ $json.fit_score }}/100\\n**Funding:** ${{ $json.funding_amount ? Number($json.funding_amount).toLocaleString() : 'TBD' }}\\n**Deadline:** {{ $json.deadline ? new Date($json.deadline).toLocaleDateString() : 'TBD' }}\\n**Source:** {{ $json.source }}\\n\\n**Next Steps:** Quality review assigned to agents."
+      },
+      "id": "slack-notification",
+      "name": "Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1340, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-workspace",
+          "name": "Digi2U Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  COUNT(*) as total_processed,\n  COUNT(*) FILTER (WHERE fit_score >= 80) as high_fit_count,\n  COUNT(*) FILTER (WHERE fit_score >= 70) as medium_fit_count,\n  AVG(fit_score) as avg_fit_score,\n  STRING_AGG(DISTINCT source, ', ') as sources\nFROM digi2u_swarm.opportunities \nWHERE DATE(created_at) = CURRENT_DATE;",
+        "additionalFields": {}
+      },
+      "id": "daily-summary",
+      "name": "Daily Summary Stats",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1120, 500],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-digi2u",
+          "name": "PostgreSQL Digi2U"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "channel": "grants-daily",
+        "text": "📊 **Daily Grant Collection Summary**\\n\\n**Total Opportunities:** {{ $json.total_processed }}\\n**High Fit (≥80):** {{ $json.high_fit_count }}\\n**Medium Fit (≥70):** {{ $json.medium_fit_count }}\\n**Average Fit Score:** {{ Math.round($json.avg_fit_score * 10) / 10 }}/100\\n**Sources:** {{ $json.sources }}\\n\\n*Next: Quality review and strategic analysis*"
+      },
+      "id": "daily-slack-summary",
+      "name": "Daily Slack Summary",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1340, 500],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-workspace",
+          "name": "Digi2U Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily at 6 AM": {
+      "main": [
+        [
+          {
+            "node": "Fetch Grants.gov",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch SAM.gov",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch USAspending.gov",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Grants.gov": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch SAM.gov": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch USAspending.gov": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Scorer": {
+      "main": [
+        [
+          {
+            "node": "Insert to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert to Database": {
+      "main": [
+        [
+          {
+            "node": "High Fit Filter (≥70)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Daily Summary Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High Fit Filter (≥70)": {
+      "main": [
+        [
+          {
+            "node": "Log High Fit Discovery",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Summary Stats": {
+      "main": [
+        [
+          {
+            "node": "Daily Slack Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z",
+      "id": "grant-collection",
+      "name": "grant-collection"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
